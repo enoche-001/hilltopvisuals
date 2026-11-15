@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>Screen Share — Hilltop Visuals</title>
+<style>
+  :root{--bg:#0b0d12;--card:#151922;--line:#232938;--txt:#eef1f7;--mut:#8b93a7;--acc:#4f8cff;--ok:#2ecc71;--bad:#ff5d5d}
+  *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+  body{background:var(--bg);color:var(--txt);font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;min-height:100vh;min-height:100dvh;display:flex;flex-direction:column;align-items:center;padding:20px 16px}
+  h1{font-size:1.25rem;margin:8px 0 4px}
+  .sub{color:var(--mut);font-size:.85rem;margin-bottom:18px;text-align:center}
+  .card{width:100%;max-width:560px;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px;margin-bottom:14px}
+  .tabs{display:flex;gap:8px;width:100%;max-width:560px;margin-bottom:14px}
+  .tab{flex:1;padding:12px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--mut);font-weight:600;font-size:.95rem;cursor:pointer}
+  .tab.on{background:var(--acc);border-color:var(--acc);color:#fff}
+  button.btn{width:100%;padding:14px;border:0;border-radius:12px;background:var(--acc);color:#fff;font-size:1rem;font-weight:600;cursor:pointer;margin-top:10px}
+  button.btn.alt{background:#222a3a;color:var(--txt)}
+  button.btn.red{background:var(--bad)}
+  button.btn:disabled{opacity:.45;cursor:not-allowed}
+  input{width:100%;padding:14px;border-radius:12px;border:1px solid var(--line);background:#0e121a;color:var(--txt);font-size:1.4rem;letter-spacing:.35em;text-align:center}
+  .code{font-size:2.2rem;font-weight:700;letter-spacing:.3em;text-align:center;padding:12px 0;color:var(--acc);user-select:all}
+  .row{display:flex;gap:8px}.row .btn{margin-top:8px}
+  .status{font-size:.85rem;color:var(--mut);text-align:center;margin-top:10px;min-height:1.2em}
+  .status.ok{color:var(--ok)}.status.bad{color:var(--bad)}
+  .note{font-size:.78rem;color:var(--mut);margin-top:10px;line-height:1.45}
+  .hide{display:none!important}
+  .stage{position:relative;width:100%;max-width:960px;background:#000;border-radius:14px;overflow:hidden;margin-bottom:14px}
+  video{width:100%;display:block;max-height:75vh;background:#000;object-fit:contain}
+  .bar{position:absolute;left:0;right:0;bottom:0;display:flex;gap:8px;justify-content:flex-end;padding:10px;background:linear-gradient(transparent,rgba(0,0,0,.7))}
+  .bar button{padding:9px 14px;border:0;border-radius:10px;background:rgba(255,255,255,.18);color:#fff;font-size:.85rem;cursor:pointer;backdrop-filter:blur(6px)}
+  .pill{display:inline-block;padding:4px 10px;border-radius:99px;background:#0e121a;border:1px solid var(--line);font-size:.78rem;color:var(--mut)}
+  .foot{margin-top:auto;padding-top:20px;color:var(--mut);font-size:.75rem}
+</style>
+</head>
+<body>
+
+<h1>Screen Share</h1>
+<p class="sub">Share a screen live to another device. No install, no sign-up.</p>
+
+<div class="tabs">
+  <button class="tab on" id="tabShare">Share</button>
+  <button class="tab" id="tabJoin">Join</button>
+</div>
+
+<!-- SHARE PANEL -->
+<div class="card" id="shareCard">
+  <div id="shareIdle">
+    <button class="btn" id="btnScreen">Share my screen</button>
+    <button class="btn alt" id="btnCam">Share camera (test mode)</button>
+    <p class="note" id="screenNote">Screen sharing works on Windows, Mac and Linux browsers (Chrome, Edge, Firefox). Android browsers cannot share their screen, so use the camera option to test from a phone.</p>
+  </div>
+
+  <div id="shareLive" class="hide">
+    <div class="status ok" id="liveLabel">Live</div>
+    <div class="code" id="roomCode">------</div>
+    <p class="note" style="text-align:center;margin-top:0">Enter this code on the other device under <b>Join</b>.</p>
+    <div class="row">
+      <button class="btn alt" id="btnCopyCode">Copy code</button>
+      <button class="btn alt" id="btnCopyLink">Copy link</button>
+    </div>
+    <button class="btn alt" id="btnWA">Send on WhatsApp</button>
+    <div style="text-align:center;margin-top:12px"><span class="pill" id="viewerCount">0 viewers</span></div>
+    <button class="btn red" id="btnStop">Stop sharing</button>
+  </div>
+  <div class="status" id="shareStatus"></div>
+</div>
+
+<div class="stage hide" id="previewStage"><video id="preview" autoplay muted playsinline></video></div>
+
+<!-- JOIN PANEL -->
+<div class="card hide" id="joinCard">
+  <div id="joinIdle">
+    <input id="codeInput" inputmode="numeric" maxlength="6" placeholder="000000" autocomplete="off">
+    <button class="btn" id="btnJoin">Join</button>
+  </div>
+  <div id="joinLive" class="hide">
+    <button class="btn red" id="btnLeave">Leave</button>
+  </div>
+  <div class="status" id="joinStatus"></div>
+</div>
+
+<div class="stage hide" id="viewStage">
+  <video id="remote" autoplay muted playsinline></video>
+  <div class="bar">
+    <button id="btnUnmute" class="hide">Tap to unmute</button>
+    <button id="btnFull">Fullscreen</button>
+  </div>
+</div>
+
+<div class="foot">Hilltop Visuals</div>
+
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script>
+(function(){
+  "use strict";
+  var PREFIX = "hvss-";
+  var PEER_CONFIG = {
+    debug: 0,
+    config: {
+      iceServers: [
+        { urls: "stun:stun.l.google.com:19302" },
+        { urls: "stun:stun1.l.google.com:19302" },
+        { urls: "turn:openrelay.metered.ca:80", username: "openrelayproject", credential: "openrelayproject" },
+        { urls: "turn:openrelay.metered.ca:443", username: "openrelayproject", credential: "openrelayproject" },
+        { urls: "turn:openrelay.metered.ca:443?transport=tcp", username: "openrelayproject", credential: "openrelayproject" }
+      ]
+    }
+  };
+
+  var $ = function(id){ return document.getElementById(id); };
+  var peer = null, stream = null, calls = [], viewers = 0;
+  var viewerPeer = null, viewerConn = null, viewerCall = null, wakeLock = null, leaving = false;
+
+  function setStatus(id, msg, cls){ var el = $(id); el.textContent = msg || ""; el.className = "status" + (cls ? " " + cls : ""); }
+
+  // ---------- tabs ----------
+  function showTab(which){
+    var share = which === "share";
+    $("tabShare").classList.toggle("on", share);
+    $("tabJoin").classList.toggle("on", !share);
+    $("shareCard").classList.toggle("hide", !share);
+    $("joinCard").classList.toggle("hide", share);
+    $("previewStage").classList.toggle("hide", !(share && stream));
+    $("viewStage").classList.toggle("hide", share || !viewerCall);
+  }
+  $("tabShare").onclick = function(){ showTab("share"); };
+  $("tabJoin").onclick = function(){ showTab("join"); };
+
+  // ---------- capability check ----------
+  var canScreen = !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia);
+  if (!canScreen) {
+    $("btnScreen").disabled = true;
+    $("screenNote").innerHTML = "This device's browser can't share its screen (normal on Android and iPhone). Use <b>Share camera</b> to test, or share from a Windows/Mac laptop.";
+  }
+  if (!window.Peer) setStatus("shareStatus", "Could not load the connection library. Check your internet and reload.", "bad");
+
+  // ---------- SHARE ----------
+  function randomCode(){ return String(Math.floor(100000 + Math.random() * 900000)); }
+
+  async function startShare(kind){
+    try {
+      if (kind === "screen") {
+        stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 30, max: 30 } }, audio: true });
+        var vt = stream.getVideoTracks()[0];
+        if (vt && "contentHint" in vt) vt.contentHint = "detail";
+      } else {
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false });
+      }
+    } catch (e) {
+      setStatus("shareStatus", e && e.name === "NotAllowedError" ? "Permission denied or cancelled." : "Could not start: " + (e && e.message || e), "bad");
+      return;
+    }
+    stream.getVideoTracks()[0].addEventListener("ended", stopShare);
+    $("preview").srcObject = stream;
+    setStatus("shareStatus", "Connecting...");
+    openPeer(0);
+  }
+
+  function openPeer(attempt){
+    if (attempt > 5) { setStatus("shareStatus", "Could not get a room code. Try again.", "bad"); stopShare(); return; }
+    var code = randomCode();
+    peer = new Peer(PREFIX + code, PEER_CONFIG);
+    peer.on("open", function(){
+      $("roomCode").textContent = code;
+      $("shareIdle").classList.add("hide");
+      $("shareLive").classList.remove("hide");
+      $("previewStage").classList.remove("hide");
+      setStatus("shareStatus", "Waiting for viewers...");
+    });
+    peer.on("connection", function(conn){
+      conn.on("open", function(){
+        if (!stream) return;
+        var call = peer.call(conn.peer, stream);
+        if (!call) return;
+        calls.push(call); viewers++; updateViewers();
+        try {
+          var sender = call.peerConnection.getSenders().filter(function(s){ return s.track && s.track.kind === "video"; })[0];
+          if (sender) { var p = sender.getParameters(); if (!p.encodings || !p.encodings.length) p.encodings = [{}]; p.encodings[0].maxBitrate = 3000000; sender.setParameters(p); }
+        } catch(_){}
+        var gone = function(){ var i = calls.indexOf(call); if (i > -1) { calls.splice(i,1); viewers = Math.max(0, viewers-1); updateViewers(); } };
+        call.on("close", gone); call.on("error", gone);
+        conn.on("close", function(){ try{ call.close(); }catch(_){} gone(); });
+      });
+    });
+    peer.on("error", function(err){
+      if (err.type === "unavailable-id") { try{ peer.destroy(); }catch(_){} return openPeer(attempt + 1); }
+      setStatus("shareStatus", "Connection problem: " + err.type, "bad");
+    });
+    peer.on("disconnected", function(){ try{ peer.reconnect(); }catch(_){} });
+  }
+
+  function updateViewers(){
+    $("viewerCount").textContent = viewers + (viewers === 1 ? " viewer" : " viewers");
+    setStatus("shareStatus", viewers ? "Someone is watching." : "Waiting for viewers...", viewers ? "ok" : "");
+  }
+
+  function stopShare(){
+    calls.forEach(function(c){ try{ c.close(); }catch(_){} }); calls = []; viewers = 0;
+    if (peer) { try{ peer.destroy(); }catch(_){} peer = null; }
+    if (stream) { stream.getTracks().forEach(function(t){ t.stop(); }); stream = null; }
+    $("preview").srcObject = null;
+    $("previewStage").classList.add("hide");
+    $("shareLive").classList.add("hide");
+    $("shareIdle").classList.remove("hide");
+    setStatus("shareStatus", "Sharing stopped.");
+  }
+
+  $("btnScreen").onclick = function(){ startShare("screen"); };
+  $("btnCam").onclick = function(){ startShare("camera"); };
+  $("btnStop").onclick = stopShare;
+
+  function linkFor(code){ return location.origin + location.pathname + "?join=" + code; }
+  function copy(text, okMsg){
+    var done = function(){ setStatus("shareStatus", okMsg, "ok"); };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, function(){ prompt("Copy this:", text); });
+    else prompt("Copy this:", text);
+  }
+  $("btnCopyCode").onclick = function(){ copy($("roomCode").textContent, "Code copied."); };
+  $("btnCopyLink").onclick = function(){ copy(linkFor($("roomCode").textContent), "Link copied."); };
+  $("btnWA").onclick = function(){
+    var c = $("roomCode").textContent;
+    window.open("https://wa.me/?text=" + encodeURIComponent("Join my screen share: " + linkFor(c) + "\nCode: " + c), "_blank");
+  };
+
+  // ---------- JOIN ----------
+  async function lockScreen(){ try{ if (navigator.wakeLock) wakeLock = await navigator.wakeLock.request("screen"); }catch(_){} }
+  function releaseLock(){ try{ if (wakeLock) wakeLock.release(); }catch(_){} wakeLock = null; }
+
+  function joinRoom(code){
+    code = (code || "").replace(/\D/g, "");
+    if (code.length !== 6) { setStatus("joinStatus", "Enter the 6-digit code.", "bad"); return; }
+    leaving = false;
+    leaveCleanup();
+    setStatus("joinStatus", "Connecting...");
+    $("btnJoin").disabled = true;
+
+    var timeout = setTimeout(function(){
+      if (!viewerCall) { setStatus("joinStatus", "No response. Check the code and that the sharer is live.", "bad"); leaveCleanup(); }
+    }, 20000);
+
+    viewerPeer = new Peer(PEER_CONFIG);
+    viewerPeer.on("open", function(){
+      viewerConn = viewerPeer.connect(PREFIX + code, { reliable: true });
+      viewerConn.on("close", function(){ if (!leaving) { setStatus("joinStatus", "Sharer stopped or disconnected.", "bad"); leaveCleanup(); } });
+    });
+    viewerPeer.on("call", function(call){
+      viewerCall = call;
+      call.answer();
+      call.on("stream", function(remote){
+        clearTimeout(timeout);
+        var v = $("remote");
+        v.srcObject = remote;
+        v.play().catch(function(){});
+        $("joinIdle").classList.add("hide");
+        $("joinLive").classList.remove("hide");
+        $("viewStage").classList.remove("hide");
+        $("btnUnmute").classList.toggle("hide", remote.getAudioTracks().length === 0);
+        setStatus("joinStatus", "Connected.", "ok");
+        lockScreen();
+      });
+      call.on("close", function(){ if (!leaving) { setStatus("joinStatus", "Sharing ended.", "bad"); leaveCleanup(); } });
+    });
+    viewerPeer.on("error", function(err){
+      clearTimeout(timeout);
+      setStatus("joinStatus", err.type === "peer-unavailable" ? "Wrong code, or the sharer isn't live." : "Connection problem: " + err.type, "bad");
+      leaveCleanup();
+    });
+  }
+
+  function leaveCleanup(){
+    try{ if (viewerCall) viewerCall.close(); }catch(_){}
+    try{ if (viewerConn) viewerConn.close(); }catch(_){}
+    try{ if (viewerPeer) viewerPeer.destroy(); }catch(_){}
+    viewerCall = viewerConn = viewerPeer = null;
+    $("remote").srcObject = null;
+    $("viewStage").classList.add("hide");
+    $("joinLive").classList.add("hide");
+    $("joinIdle").classList.remove("hide");
+    $("btnJoin").disabled = false;
+    releaseLock();
+  }
+
+  $("btnJoin").onclick = function(){ joinRoom($("codeInput").value); };
+  $("codeInput").addEventListener("keydown", function(e){ if (e.key === "Enter") joinRoom($("codeInput").value); });
+  $("btnLeave").onclick = function(){ leaving = true; leaveCleanup(); setStatus("joinStatus", "Left."); };
+  $("btnUnmute").onclick = function(){ $("remote").muted = false; $("btnUnmute").classList.add("hide"); };
+  $("btnFull").onclick = function(){
+    var el = $("viewStage");
+    var req = el.requestFullscreen || el.webkitRequestFullscreen;
+    if (req) req.call(el);
+    else if ($("remote").webkitEnterFullscreen) $("remote").webkitEnterFullscreen();
+    try{ if (screen.orientation && screen.orientation.lock) screen.orientation.lock("landscape").catch(function(){}); }catch(_){}
+  };
+  document.addEventListener("visibilitychange", function(){ if (document.visibilityState === "visible" && viewerCall) lockScreen(); });
+  window.addEventListener("beforeunload", function(){ leaving = true; stopShare(); leaveCleanup(); });
+
+  // ---------- auto-join from link ----------
+  var params = new URLSearchParams(location.search);
+  if (params.get("join")) {
+    showTab("join");
+    $("codeInput").value = params.get("join").replace(/\D/g, "").slice(0, 6);
+    joinRoom($("codeInput").value);
+  }
+})();
+</script>
+</body>
+</html>
