@@ -31,6 +31,10 @@
   .bar button{padding:9px 14px;border:0;border-radius:10px;background:rgba(255,255,255,.18);color:#fff;font-size:.85rem;cursor:pointer;backdrop-filter:blur(6px)}
   .pill{display:inline-block;padding:4px 10px;border-radius:99px;background:#0e121a;border:1px solid var(--line);font-size:.78rem;color:var(--mut)}
   .foot{margin-top:auto;padding-top:20px;color:var(--mut);font-size:.75rem}
+  .sel{flex:1;padding:12px;border-radius:12px;border:1px solid var(--line);background:#0e121a;color:var(--txt);font-size:.9rem}
+  .lbl{font-size:.75rem;color:var(--mut);margin:12px 0 6px}
+  .stage:fullscreen,.stage:-webkit-full-screen{max-width:none;width:100vw;height:100vh;border-radius:0;margin:0;background:#000;display:flex;align-items:center;justify-content:center}
+  .stage:fullscreen video,.stage:-webkit-full-screen video{max-height:none;width:100%;height:100%}
 </style>
 </head>
 <body>
@@ -46,6 +50,17 @@
 <!-- SHARE PANEL -->
 <div class="card" id="shareCard">
   <div id="shareIdle">
+    <div class="lbl">Quality mode</div>
+    <div class="row">
+      <select class="sel" id="selMode">
+        <option value="motion" selected>Smooth: video, apps, scrolling</option>
+        <option value="detail">Sharp: text, slides, design</option>
+      </select>
+      <select class="sel" id="selFps" style="max-width:120px">
+        <option value="60" selected>60 fps</option>
+        <option value="30">30 fps</option>
+      </select>
+    </div>
     <button class="btn" id="btnScreen">Share my screen</button>
     <button class="btn alt" id="btnCam">Share camera (test mode)</button>
     <p class="note" id="screenNote">Screen sharing works on Windows, Mac and Linux browsers (Chrome, Edge, Firefox). Android browsers cannot share their screen, so use the camera option to test from a phone.</p>
@@ -83,6 +98,7 @@
 <div class="stage hide" id="viewStage">
   <video id="remote" autoplay muted playsinline></video>
   <div class="bar">
+    <span id="statTxt" class="pill" style="margin-right:auto"></span>
     <button id="btnUnmute" class="hide">Tap to unmute</button>
     <button id="btnFull">Fullscreen</button>
   </div>
@@ -110,7 +126,14 @@
 
   var $ = function(id){ return document.getElementById(id); };
   var peer = null, stream = null, calls = [], viewers = 0;
-  var viewerPeer = null, viewerConn = null, viewerCall = null, wakeLock = null, leaving = false;
+  var viewerPeer = null, viewerConn = null, viewerCall = null, wakeLock = null, leaving = false, statsTimer = null;
+  var cfg = { mode: "motion", fps: 60 };
+
+  // Raise the bandwidth ceiling in the offer so quality ramps up fast
+  function boost(sdp){
+    sdp = sdp.replace(/b=AS:\d+\r\n/g, "");
+    return sdp.replace(/(m=video[^\r\n]*\r\nc=[^\r\n]*\r\n)/, "$1b=AS:12000\r\n");
+  }
 
   function setStatus(id, msg, cls){ var el = $(id); el.textContent = msg || ""; el.className = "status" + (cls ? " " + cls : ""); }
 
@@ -139,11 +162,21 @@
   function randomCode(){ return String(Math.floor(100000 + Math.random() * 900000)); }
 
   async function startShare(kind){
+    cfg = { mode: $("selMode").value, fps: parseInt($("selFps").value, 10) || 30 };
     try {
       if (kind === "screen") {
-        stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 30, max: 30 } }, audio: true });
+        var sharp = cfg.mode === "detail";
+        stream = await navigator.mediaDevices.getDisplayMedia({
+          video: {
+            frameRate: { ideal: cfg.fps, max: cfg.fps },
+            width: { ideal: sharp ? 2560 : 1920 },
+            height: { ideal: sharp ? 1440 : 1080 },
+            cursor: "always"
+          },
+          audio: true
+        });
         var vt = stream.getVideoTracks()[0];
-        if (vt && "contentHint" in vt) vt.contentHint = "detail";
+        if (vt && "contentHint" in vt) vt.contentHint = cfg.mode;
       } else {
         stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false });
       }
@@ -171,12 +204,21 @@
     peer.on("connection", function(conn){
       conn.on("open", function(){
         if (!stream) return;
-        var call = peer.call(conn.peer, stream);
+        var call = peer.call(conn.peer, stream, { sdpTransform: boost });
         if (!call) return;
         calls.push(call); viewers++; updateViewers();
         try {
           var sender = call.peerConnection.getSenders().filter(function(s){ return s.track && s.track.kind === "video"; })[0];
-          if (sender) { var p = sender.getParameters(); if (!p.encodings || !p.encodings.length) p.encodings = [{}]; p.encodings[0].maxBitrate = 3000000; sender.setParameters(p); }
+          if (sender) {
+            var p = sender.getParameters();
+            if (!p.encodings || !p.encodings.length) p.encodings = [{}];
+            p.encodings[0].maxBitrate = 10000000;
+            p.encodings[0].maxFramerate = cfg.fps;
+            p.encodings[0].networkPriority = "high";
+            p.encodings[0].priority = "high";
+            p.degradationPreference = cfg.mode === "motion" ? "maintain-framerate" : "maintain-resolution";
+            sender.setParameters(p);
+          }
         } catch(_){}
         var gone = function(){ var i = calls.indexOf(call); if (i > -1) { calls.splice(i,1); viewers = Math.max(0, viewers-1); updateViewers(); } };
         call.on("close", gone); call.on("error", gone);
@@ -258,6 +300,25 @@
         $("btnUnmute").classList.toggle("hide", remote.getAudioTracks().length === 0);
         setStatus("joinStatus", "Connected.", "ok");
         lockScreen();
+        try {
+          call.peerConnection.getReceivers().forEach(function(r){
+            if (r.track && r.track.kind === "video") {
+              if ("jitterBufferTarget" in r) r.jitterBufferTarget = 0;
+              if ("playoutDelayHint" in r) r.playoutDelayHint = 0;
+            }
+          });
+        } catch(_){}
+        clearInterval(statsTimer);
+        statsTimer = setInterval(function(){
+          if (!viewerCall || !viewerCall.peerConnection) return;
+          viewerCall.peerConnection.getStats().then(function(rep){
+            rep.forEach(function(s){
+              if (s.type === "inbound-rtp" && s.kind === "video" && s.frameWidth) {
+                $("statTxt").textContent = s.frameWidth + "x" + s.frameHeight + " · " + Math.round(s.framesPerSecond || 0) + " fps";
+              }
+            });
+          }).catch(function(){});
+        }, 1000);
       });
       call.on("close", function(){ if (!leaving) { setStatus("joinStatus", "Sharing ended.", "bad"); leaveCleanup(); } });
     });
@@ -273,6 +334,7 @@
     try{ if (viewerConn) viewerConn.close(); }catch(_){}
     try{ if (viewerPeer) viewerPeer.destroy(); }catch(_){}
     viewerCall = viewerConn = viewerPeer = null;
+    clearInterval(statsTimer); $("statTxt").textContent = "";
     $("remote").srcObject = null;
     $("viewStage").classList.add("hide");
     $("joinLive").classList.add("hide");
@@ -285,13 +347,26 @@
   $("codeInput").addEventListener("keydown", function(e){ if (e.key === "Enter") joinRoom($("codeInput").value); });
   $("btnLeave").onclick = function(){ leaving = true; leaveCleanup(); setStatus("joinStatus", "Left."); };
   $("btnUnmute").onclick = function(){ $("remote").muted = false; $("btnUnmute").classList.add("hide"); };
-  $("btnFull").onclick = function(){
+  function toggleFull(){
     var el = $("viewStage");
+    var fsEl = document.fullscreenElement || document.webkitFullscreenElement;
+    if (fsEl) {
+      (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+      try{ if (screen.orientation && screen.orientation.unlock) screen.orientation.unlock(); }catch(_){}
+      return;
+    }
     var req = el.requestFullscreen || el.webkitRequestFullscreen;
-    if (req) req.call(el);
-    else if ($("remote").webkitEnterFullscreen) $("remote").webkitEnterFullscreen();
-    try{ if (screen.orientation && screen.orientation.lock) screen.orientation.lock("landscape").catch(function(){}); }catch(_){}
-  };
+    if (req) {
+      var r = req.call(el, { navigationUI: "hide" });
+      var after = function(){ try{ if (screen.orientation && screen.orientation.lock) screen.orientation.lock("landscape").catch(function(){}); }catch(_){} };
+      if (r && r.then) r.then(after).catch(function(){}); else after();
+    } else if ($("remote").webkitEnterFullscreen) {
+      $("remote").webkitEnterFullscreen();
+    }
+  }
+  $("btnFull").onclick = toggleFull;
+  $("remote").addEventListener("dblclick", toggleFull);
+  document.addEventListener("fullscreenchange", function(){ $("btnFull").textContent = document.fullscreenElement ? "Exit fullscreen" : "Fullscreen"; });
   document.addEventListener("visibilitychange", function(){ if (document.visibilityState === "visible" && viewerCall) lockScreen(); });
   window.addEventListener("beforeunload", function(){ leaving = true; stopShare(); leaveCleanup(); });
 
